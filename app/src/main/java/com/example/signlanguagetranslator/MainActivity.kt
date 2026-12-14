@@ -44,12 +44,21 @@ class MainActivity : AppCompatActivity() {
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
+            
+            val cameraSelector = when {
+                cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                else -> {
+                    Toast.makeText(this, "Kamera bulunamadı", Toast.LENGTH_LONG).show()
+                    return@addListener
+                }
+            }
 
             try {
                 cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(
-                    this, CameraSelector.DEFAULT_FRONT_CAMERA, preview
-                )
+                cameraProvider.bindToLifecycle(this, cameraSelector, preview)
             } catch (e: Exception) {
                 Toast.makeText(this, "Kamera açılamadı: ${e.message}", Toast.LENGTH_LONG).show()
             }

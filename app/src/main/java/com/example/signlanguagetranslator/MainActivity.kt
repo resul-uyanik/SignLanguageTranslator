@@ -44,7 +44,7 @@ class MainActivity : AppCompatActivity() {
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
-            
+
             val cameraSelector = when {
                 cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
                     CameraSelector.DEFAULT_FRONT_CAMERA

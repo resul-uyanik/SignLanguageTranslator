@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.Bundle
 import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,21 +24,30 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var previewView: PreviewView
-    private lateinit var tvResult: TextView
     private lateinit var tvDebug: TextView
+    private lateinit var tvSubtitle: TextView
+    private lateinit var tvResult: TextView
+    private lateinit var btnSpeak: Button
+    private lateinit var btnClear: Button
     private lateinit var cameraExecutor: ExecutorService
-
     private var handLandmarker: HandLandmarker? = null
-
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
     private val stableFrames = 8
+    private val emptyFramesToReset = 10
+    private val maxWords = 8
+    private val words = mutableListOf<String>()
     private var candidate: String? = null
     private var streak = 0
+    private var emptyStreak = 0
+    private var lastAccepted: String? = null
 
     @Volatile private var imageW = 1f
     @Volatile private var imageH = 1f
@@ -52,10 +63,15 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         previewView = findViewById(R.id.previewView)
-        tvResult = findViewById(R.id.tvResult)
         tvDebug = findViewById(R.id.tvDebug)
+        tvSubtitle = findViewById(R.id.tvSubtitle)
+        tvResult = findViewById(R.id.tvResult)
+        btnSpeak = findViewById(R.id.btnSpeak)
+        btnClear = findViewById(R.id.btnClear)
         cameraExecutor = Executors.newSingleThreadExecutor()
 
+        setupTts()
+        setupButtons()
         setupHandLandmarker()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -64,6 +80,42 @@ class MainActivity : AppCompatActivity() {
             startCamera()
         } else {
             permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun setupTts() {
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val result = tts?.setLanguage(Locale("tr", "TR"))
+                ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+                        result != TextToSpeech.LANG_NOT_SUPPORTED
+                if (!ttsReady) {
+                    Toast.makeText(
+                        this,
+                        "Türkçe ses verisi bulunamadı, telefon ayarlarından yükleyin",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } else {
+                Toast.makeText(this, "Sesli okuma başlatılamadı", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun setupButtons() {
+        btnSpeak.setOnClickListener {
+            if (words.isEmpty()) {
+                Toast.makeText(this, "Okunacak bir cümle yok", Toast.LENGTH_SHORT).show()
+            } else {
+                speak(words.joinToString(" "), flush = true)
+            }
+        }
+
+        btnClear.setOnClickListener {
+            words.clear()
+            lastAccepted = null
+            tvSubtitle.text = "Alt yazı burada görünecek"
+            tts?.stop()
         }
     }
 
@@ -109,7 +161,6 @@ class MainActivity : AppCompatActivity() {
                 .build()
                 .also { it.setAnalyzer(cameraExecutor) { proxy -> analyze(proxy) } }
 
-            // Ön kamera varsa onu kullan, yoksa arka kamerayı kullan
             val cameraSelector = when {
                 cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
                     CameraSelector.DEFAULT_FRONT_CAMERA
@@ -156,27 +207,54 @@ class MainActivity : AppCompatActivity() {
 
     private fun onResults(result: HandLandmarkerResult) {
         val hands = result.landmarks()
+        val label: String?
+        val debug: String
+
         if (hands.isEmpty()) {
-            updateStable(null, "El bulunamadı")
-            return
+            label = null
+            debug = "El bulunamadı"
+        } else {
+            val states = SignClassifier.fingerStates(hands[0], imageW, imageH)
+            label = SignClassifier.classify(states)
+            debug = states.describe()
         }
-        val states = SignClassifier.fingerStates(hands[0], imageW, imageH)
-        updateStable(SignClassifier.classify(states), states.describe())
+
+        runOnUiThread { handleLabel(label, debug) }
     }
 
-    private fun updateStable(label: String?, debug: String) {
+    private fun handleLabel(label: String?, debug: String) {
+        tvDebug.text = debug
+
         if (label != null && label == candidate) {
             streak++
         } else {
             candidate = label
             streak = if (label != null) 1 else 0
         }
-        val stable = if (candidate != null && streak >= stableFrames) candidate else null
 
-        runOnUiThread {
-            tvDebug.text = debug
-            tvResult.text = stable ?: "..."
+        if (label == null) emptyStreak++ else emptyStreak = 0
+        if (emptyStreak >= emptyFramesToReset) lastAccepted = null
+
+        val stable = if (candidate != null && streak >= stableFrames) candidate else null
+        tvResult.text = "Algılanan: ${stable ?: "..."}"
+
+        if (stable != null && stable != lastAccepted) {
+            lastAccepted = stable
+            addWord(stable)
         }
+    }
+
+    private fun addWord(word: String) {
+        words.add(word)
+        while (words.size > maxWords) words.removeAt(0)
+        tvSubtitle.text = words.joinToString(" ")
+        speak(word, flush = false)
+    }
+
+    private fun speak(text: String, flush: Boolean) {
+        if (!ttsReady) return
+        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        tts?.speak(text, mode, null, "sign-${System.nanoTime()}")
     }
 
     override fun onDestroy() {
@@ -185,5 +263,7 @@ class MainActivity : AppCompatActivity() {
         handLandmarker = null
         landmarker?.close()
         cameraExecutor.shutdown()
+        tts?.stop()
+        tts?.shutdown()
     }
 }

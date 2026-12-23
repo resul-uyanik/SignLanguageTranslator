@@ -33,7 +33,6 @@ class SignModel(context: Context) {
 
     private fun matrix(a: JSONArray) = Array(a.length()) { vector(a.getJSONArray(it)) }
 
-    // Python'daki normalize() ile birebir aynı: x,y piksel; bilek orijin; bilek-orta parmak tabanı = 1
     private fun normalize(lm: List<NormalizedLandmark>, w: Float, h: Float): FloatArray {
         val xs = FloatArray(21) { lm[it].x() * w }
         val ys = FloatArray(21) { lm[it].y() * h }

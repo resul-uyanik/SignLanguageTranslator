@@ -20,7 +20,7 @@ CSV_PATH = os.path.join(DATA_DIR, "landmarks.csv")
 # Bilgisayarin kendi kamerasi genelde 0'dir. Camo icin 1 veya 2 dene.
 CAMERA_INDEX = 0
 # Her isaretten kaydedilecek ornek sayisi
-TARGET_PER_SIGN = 300
+TARGET_PER_SIGN = 1000
 # Kayit acikken her N karede bir ornek alinir
 SAVE_EVERY_N_FRAMES = 3
 

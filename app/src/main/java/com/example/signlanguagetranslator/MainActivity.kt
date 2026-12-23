@@ -37,12 +37,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSpeak: Button
     private lateinit var btnClear: Button
     private lateinit var cameraExecutor: ExecutorService
+
     private var handLandmarker: HandLandmarker? = null
+    private var signModel: SignModel? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+
+    private val confidenceThreshold = 0.70f
     private val stableFrames = 8
     private val emptyFramesToReset = 10
     private val maxWords = 8
+
     private val words = mutableListOf<String>()
     private var candidate: String? = null
     private var streak = 0
@@ -70,16 +75,25 @@ class MainActivity : AppCompatActivity() {
         btnClear = findViewById(R.id.btnClear)
         cameraExecutor = Executors.newSingleThreadExecutor()
 
+        setupModel()
         setupTts()
         setupButtons()
         setupHandLandmarker()
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+        if (granted == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
             permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun setupModel() {
+        try {
+            signModel = SignModel(this)
+        } catch (e: Exception) {
+            signModel = null
+            Toast.makeText(this, "Model yuklenemedi, kural tabanli yontem kullanilacak: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -88,16 +102,12 @@ class MainActivity : AppCompatActivity() {
             if (status == TextToSpeech.SUCCESS) {
                 val result = tts?.setLanguage(Locale("tr", "TR"))
                 ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
-                        result != TextToSpeech.LANG_NOT_SUPPORTED
+                    result != TextToSpeech.LANG_NOT_SUPPORTED
                 if (!ttsReady) {
-                    Toast.makeText(
-                        this,
-                        "Türkçe ses verisi bulunamadı, telefon ayarlarından yükleyin",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(this, "Turkce ses verisi bulunamadi", Toast.LENGTH_LONG).show()
                 }
             } else {
-                Toast.makeText(this, "Sesli okuma başlatılamadı", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Sesli okuma baslatilamadi", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -105,16 +115,15 @@ class MainActivity : AppCompatActivity() {
     private fun setupButtons() {
         btnSpeak.setOnClickListener {
             if (words.isEmpty()) {
-                Toast.makeText(this, "Okunacak bir cümle yok", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Okunacak bir cumle yok", Toast.LENGTH_SHORT).show()
             } else {
                 speak(words.joinToString(" "), flush = true)
             }
         }
-
         btnClear.setOnClickListener {
             words.clear()
             lastAccepted = null
-            tvSubtitle.text = "Alt yazı burada görünecek"
+            tvSubtitle.text = "Alt yazi burada gorunecek"
             tts?.stop()
         }
     }
@@ -142,7 +151,7 @@ class MainActivity : AppCompatActivity() {
 
             handLandmarker = HandLandmarker.createFromOptions(this, options)
         } catch (e: Exception) {
-            Toast.makeText(this, "Model yüklenemedi: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Model yuklenemedi: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -167,7 +176,7 @@ class MainActivity : AppCompatActivity() {
                 cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
                     CameraSelector.DEFAULT_BACK_CAMERA
                 else -> {
-                    Toast.makeText(this, "Kamera bulunamadı", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Kamera bulunamadi", Toast.LENGTH_LONG).show()
                     return@addListener
                 }
             }
@@ -176,7 +185,7 @@ class MainActivity : AppCompatActivity() {
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(this, cameraSelector, preview, imageAnalyzer)
             } catch (e: Exception) {
-                Toast.makeText(this, "Kamera açılamadı: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Kamera acilamadi: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -207,16 +216,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun onResults(result: HandLandmarkerResult) {
         val hands = result.landmarks()
-        val label: String?
+        var label: String? = null
         val debug: String
 
         if (hands.isEmpty()) {
-            label = null
-            debug = "El bulunamadı"
+            debug = "El bulunamadi"
         } else {
-            val states = SignClassifier.fingerStates(hands[0], imageW, imageH)
-            label = SignClassifier.classify(states)
-            debug = states.describe()
+            val lm = hands[0]
+            val prediction = signModel?.predict(lm, imageW, imageH)
+
+            if (prediction != null && prediction.confidence >= confidenceThreshold) {
+                label = prediction.word
+                debug = "Model: ${prediction.word} (%${(prediction.confidence * 100).toInt()})"
+            } else {
+                val states = SignClassifier.fingerStates(lm, imageW, imageH)
+                label = SignClassifier.classify(states)
+                val modelInfo = if (prediction != null) {
+                    "Model guveni dusuk (%${(prediction.confidence * 100).toInt()})"
+                } else {
+                    "Model yok"
+                }
+                debug = "$modelInfo | Kural (yedek)\n${states.describe()}"
+            }
         }
 
         runOnUiThread { handleLabel(label, debug) }
@@ -236,7 +257,7 @@ class MainActivity : AppCompatActivity() {
         if (emptyStreak >= emptyFramesToReset) lastAccepted = null
 
         val stable = if (candidate != null && streak >= stableFrames) candidate else null
-        tvResult.text = "Algılanan: ${stable ?: "..."}"
+        tvResult.text = "Algilanan: ${stable ?: "..."}"
 
         if (stable != null && stable != lastAccepted) {
             lastAccepted = stable
